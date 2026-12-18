@@ -179,7 +179,9 @@ function levelSheet() {
     <input type="range" id="lvRange" min="0" max="8" step="0.1" value="${v}" aria-label="Meter under DG">
     <div class="row"><div><label for="lvNum">Meter under DG</label><input id="lvNum" type="number" inputmode="decimal" min="0" max="10" step="0.05" value="${v}"></div></div>
     <p class="muted">Exempel: står vattnet 2,5 m under DG blir en plats med 6 m på kartan ca 3,5 m djup idag. Grunda partier som hamnar över vattnet visas som torrlagda.</p>
-    <div class="btns"><button class="ghost" id="lvCancel" type="button">Avbryt</button><button class="primary" id="lvSave" type="button">Spara för idag</button></div>`);
+    <div class="btns"><button class="ghost" id="lvCancel" type="button">Avbryt</button><button class="primary" id="lvSave" type="button">Spara för idag</button></div>
+    <div class="btns"><button class="ghost" id="lvMeasure" type="button">Räkna fram från uppmätt djup där jag är</button></div>`);
+  $('lvMeasure').addEventListener('click', () => measureSheet());
   const sync = x => { $('lvBig').textContent = +x > 0 ? '−' + fmt(+x) + ' m' : 'Full sjö (0 m)'; };
   $('lvRange').addEventListener('input', e => { $('lvNum').value = e.target.value; sync(e.target.value); });
   $('lvNum').addEventListener('input', e => { const n = parseFloat(String(e.target.value).replace(',', '.')); if (!isNaN(n)) { $('lvRange').value = n; sync(n); } });
@@ -230,11 +232,22 @@ const COLORS = ['#e5303b', '#ff9f1c', '#2ec4b6', '#8e44ad', '#1769c9', '#222'];
 const SPECIES = ['Öring', 'Röding', 'Harr', 'Sik', 'Abborre', 'Gädda', 'Lake', 'Annan'];
 const ICON_FISH = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-5 9.5-5c4 0 6.5 2.3 7.8 3.8L22 8v8l-2.7-2.8C18 14.7 15.5 17 11.5 17 5.5 17 2 12 2 12Zm6-1.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z"/></svg>';
 const ICON_HOT = '<svg viewBox="0 0 24 24"><path d="M12 2s6 5.6 6 11a6 6 0 0 1-12 0c0-2.4 1.2-4.6 2.6-6.2.3 1.7 1.2 3.2 2.4 3.9C11 7.6 12 2 12 2Z"/></svg>';
+const ICON_RULER = '<svg viewBox="0 0 24 24"><path d="M11 2h2v14h3l-4 6-4-6h3z"/></svg>';
 function markerFor(it) {
+  if (it.type === 'measure') return L_.marker([it.lat, it.lng], {icon: L_.divIcon({className: '', html: `<div class="pin" style="background:#4b5b66;width:24px;height:24px">${ICON_RULER}</div>`, iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -12]})});
   const col = it.type === 'catch' ? 'var(--accent)' : (it.color || COLORS[0]);
   return L_.marker([it.lat, it.lng], {icon: L_.divIcon({className: '', html: `<div class="pin" style="background:${col}">${it.type === 'catch' ? ICON_FISH : ICON_HOT}</div>`, iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14]})});
 }
+function measurePopup(it) {
+  const box = document.createElement('div');
+  box.innerHTML = `<b>Uppmätt ${fmt(it.measured)} m</b><br><span class="muted">${esc(when(it.time))}</span>`
+    + (it.depthDG != null ? `<br>Kartan: ${fmt(it.depthDG)} m vid full sjö<br>Gav vattenstånd −${fmt(it.impliedLevel)} m` : '')
+    + (it.note ? `<br><i>${esc(it.note)}</i>` : '') + '<button class="pbtn" type="button" data-del>Ta bort mätningen</button>';
+  box.querySelector('[data-del]').addEventListener('click', async () => { S.map.closePopup(); if (await confirmSheet('Ta bort mätningen?', 'Ta bort')) { await delItem(it.id); await reloadItems(); toast('Borttagen'); } });
+  return box;
+}
 function itemPopup(it) {
+  if (it.type === 'measure') return measurePopup(it);
   const dNow = actual(depthAtDG(it.lat, it.lng));
   const box = document.createElement('div');
   let h = it.type === 'catch'
@@ -317,6 +330,41 @@ function shrink(file) {
     };
     img.onerror = rej; img.src = url;
   });
+}
+
+/* ---------- Measured depth -> water level ---------- */
+function measureSheet(at) {
+  const p = at || here();
+  const dg = depthAtDG(p.lat, p.lng);
+  if (dg == null) { toast('Platsen ligger utanför djupkartan'); return; }
+  const todays = S.items.filter(i => i.type === 'measure' && dayOf(i.time) === today() && i.impliedLevel != null);
+  openSheet(`<h2>Uppmätt djup</h2>
+    <p class="muted">${p.src === 'center' ? 'Ingen färsk GPS – mätpunkten blir mitt på kartan. ' : p.src === 'gps' ? 'Mätpunkt: din GPS-position. ' : 'Mätpunkt: där du tryckte på kartan. '}Kartan säger <b>${fmt(dg)} m</b> här när sjön är full (DG).</p>
+    <label for="mD">Djup du mätte (m)</label><input id="mD" type="number" inputmode="decimal" step="0.1" min="0" placeholder="t.ex. 3,4">
+    <div class="big" id="mRes">–</div>
+    <p class="muted" id="mTxt">Skriv in djupet så räknar appen ut dagens vattenstånd.</p>
+    ${todays.length ? `<p class="muted">Du har ${todays.length} mätning${todays.length > 1 ? 'ar' : ''} till idag. Vattenståndet blir medelvärdet av alla dagens mätningar, så att enstaka fel jämnas ut.</p>` : ''}
+    <label for="mN">Anteckning</label><input id="mN" placeholder="t.ex. ekolod, sänke">
+    <div class="btns"><button class="ghost" id="mCancel" type="button">Avbryt</button><button class="primary" id="mSave" type="button">Spara och använd</button></div>
+    <p class="muted">Tips: mät där botten är jämn, inte på en brant kant. Positionen kan avvika 10–30 m och kartans djup är ungefärliga, så flera mätningar på olika ställen ger bäst resultat.</p>`);
+  const val = () => parseFloat(String($('mD').value).replace(',', '.'));
+  $('mD').addEventListener('input', () => {
+    const m = val(); if (isNaN(m)) { $('mRes').textContent = '–'; return; }
+    const lv = dg - m;
+    $('mRes').textContent = lv >= 0 ? '−' + fmt(lv) + ' m' : '+' + fmt(-lv) + ' m';
+    $('mTxt').textContent = lv >= 0 ? 'Vattnet står ca ' + fmt(lv) + ' m under DG enligt den här mätningen.' : 'Mätningen är djupare än kartan vid full sjö. Kartan stämmer troligen inte exakt här – vattenståndet sätts till 0 (full sjö).';
+  });
+  $('mCancel').addEventListener('click', closeSheet);
+  $('mSave').addEventListener('click', async () => {
+    const m = val(); if (isNaN(m) || m < 0) { toast('Ange ett djup'); return; }
+    const it = {id: uid(), type: 'measure', lat: p.lat, lng: p.lng, time: new Date().toISOString(), measured: m, depthDG: dg, impliedLevel: Math.max(0, dg - m), note: $('mN').value.trim()};
+    await putItem(it); await reloadItems();
+    const all = S.items.filter(i => i.type === 'measure' && dayOf(i.time) === today() && i.impliedLevel != null);
+    const avg = all.reduce((a, i) => a + i.impliedLevel, 0) / all.length;
+    await setLevel(Math.round(avg * 10) / 10); closeSheet();
+    toast(all.length > 1 ? `Vattenstånd −${fmt(S.level)} m (medel av ${all.length} mätningar)` : `Vattenstånd satt till −${fmt(S.level)} m`);
+  });
+  setTimeout(() => $('mD')?.focus(), 200);
 }
 
 /* ---------- Log / list ---------- */
@@ -419,8 +467,9 @@ async function init() {
     const d = actual(depthAtDG(e.latlng.lat, e.latlng.lng)), dg = depthAtDG(e.latlng.lat, e.latlng.lng);
     const box = document.createElement('div');
     box.innerHTML = (d == null ? '<b>Utanför djupkartan</b>' : `<b>${d <= 0 ? 'Torrlagt' : fmt(d) + ' m djup'}</b><br><span class="muted">${fmt(dg)} m vid full sjö (DG)</span>`)
-      + '<button class="pbtn" type="button" data-s>Spara som het plats</button><button class="pbtn acc" type="button" data-c>Fångst här</button>';
+      + '<button class="pbtn" type="button" data-s>Spara som het plats</button>' + (dg != null ? '<button class="pbtn" type="button" data-m>Jag har mätt djupet här</button>' : '') + '<button class="pbtn acc" type="button" data-c>Fångst här</button>';
     box.querySelector('[data-s]').addEventListener('click', () => { S.map.closePopup(); newSpot({lat: e.latlng.lat, lng: e.latlng.lng}); });
+    box.querySelector('[data-m]')?.addEventListener('click', () => { S.map.closePopup(); measureSheet({lat: e.latlng.lat, lng: e.latlng.lng, src: 'tap'}); });
     box.querySelector('[data-c]').addEventListener('click', () => { S.map.closePopup(); newCatch({lat: e.latlng.lat, lng: e.latlng.lng}); });
     L_.popup({maxWidth: 240}).setLatLng(e.latlng).setContent(box).openOn(S.map);
   });
