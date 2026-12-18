@@ -80,3 +80,5 @@ input[type=range]{padding:0;border:0;height:44px;accent-color:var(--accent)}
 .leaflet-control-attribution{font-size:9px}
 .leaflet-top{top:calc(var(--st) + 70px)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.num span{display:block;font:italic 600 12px/1 -apple-system,BlinkMacSystemFont,sans-serif;color:#10283a;white-space:nowrap;transform:translate(-50%,-50%);text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff;pointer-events:none}
+.num.dry span{color:#7a5a1c;font-weight:500}

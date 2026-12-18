@@ -35,7 +35,7 @@ const delItem = id => tx('items', 'readwrite', s => { s.delete(id); });
 
 /* ---------- State ---------- */
 const S = {map: null, depth: null, meta: null, levels: {}, level: null, levelDay: null, items: [],
-  pos: null, follow: false, showDepth: true, showPhoto: false, photoOpacity: .6, layers: {}, markers: {}};
+  pos: null, follow: false, showDepth: true, showMarks: true, showPhoto: false, photoOpacity: .6, layers: {}, markers: {}};
 
 /* ---------- Unlock / decrypt ---------- */
 async function decrypt(buf, code) {
@@ -104,7 +104,7 @@ function renderDepth() {
   if (S.layers.depth) S.layers.depth.setUrl(url);
   else S.layers.depth = L_.imageOverlay(url, m.bounds, {opacity: .85, interactive: false, className: 'depthimg'});
   if (S.showDepth && !S.map.hasLayer(S.layers.depth)) S.layers.depth.addTo(S.map);
-  renderLegend();
+  renderLegend(); renderMarks();
 }
 function renderLegend() {
   const L = S.level ?? 0;
@@ -112,6 +112,40 @@ function renderLegend() {
   $('legend').innerHTML = '<div class="r"><b>Djup nu</b></div>' + BANDS.map(([a, b, h]) =>
     `<div class="r"><i style="background:${h}"></i>${b > 90 ? a + '+ m' : a + '–' + b + ' m'}</div>`).join('') +
     (L > 0 ? `<div class="r"><i style="background:${DRY}"></i>Torrlagt</div>` : '');
+}
+
+
+/* ---------- Depth contours + numbers (like the paper map, adjusted for today's level) ---------- */
+const ISO = [1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40];
+function contours(level) {
+  const m = S.meta, z = S.depth, nx = m.nx, segs = [];
+  const ll = (x, y) => [m.lat1 - y * m.dlat, m.lon0 + x * m.dlon];
+  for (const t0 of ISO) {
+    const t = (t0 + level) * 10; // threshold in map decimetres
+    for (let y = 0; y < m.ny - 1; y++) for (let x = 0; x < nx - 1; x++) {
+      const a = z[y*nx+x], b = z[y*nx+x+1], c = z[(y+1)*nx+x+1], d = z[(y+1)*nx+x];
+      if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+      const idx = (a > t) | (b > t) << 1 | (c > t) << 2 | (d > t) << 3;
+      if (idx === 0 || idx === 15) continue;
+      const e = [ // edge crossing points: top, right, bottom, left
+        () => ll(x + (t - a) / (b - a), y), () => ll(x + 1, y + (t - b) / (c - b)),
+        () => ll(x + (t - d) / (c - d), y + 1), () => ll(x, y + (t - a) / (d - a))];
+      const P = {1:[[3,0]],2:[[0,1]],3:[[3,1]],4:[[1,2]],5:[[3,0],[1,2]],6:[[0,2]],7:[[3,2]],8:[[2,3]],9:[[0,2]],10:[[0,1],[2,3]],11:[[1,2]],12:[[1,3]],13:[[0,1]],14:[[0,3]]}[idx];
+      for (const [i, j] of P) segs.push([e[i](), e[j]()]);
+    }
+  }
+  return segs;
+}
+function renderMarks() {
+  if (S.layers.iso) S.layers.iso.remove();
+  if (S.layers.nums) S.layers.nums.remove();
+  if (!S.showMarks || !S.meta) return;
+  const L = S.level ?? 0;
+  S.layers.iso = L_.polyline(contours(L), {color: '#24485e', weight: 1, opacity: .55, interactive: false, renderer: S.canvas}).addTo(S.map);
+  S.layers.nums = L_.layerGroup((S.labels || []).map(([lat, lng, d]) => {
+    const v = d - L, txt = v <= 0 ? 'torrt' : fmt(v, v < 10 ? 1 : 0).replace(',0', '');
+    return L_.marker([lat, lng], {interactive: false, icon: L_.divIcon({className: 'num' + (v <= 0 ? ' dry' : ''), html: `<span>${esc(txt)}</span>`, iconSize: null})});
+  })).addTo(S.map);
 }
 
 /* ---------- Water level ---------- */
@@ -336,18 +370,20 @@ async function importData(e) {
 function layersSheet() {
   openSheet(`<h2>Kartlager</h2>
     <div class="sw"><label for="lD" style="margin:0;color:var(--ink)">Djupfärger efter dagens vattenstånd</label><input type="checkbox" id="lD" ${S.showDepth ? 'checked' : ''}></div>
+    <div class="sw"><label for="lM" style="margin:0;color:var(--ink)">Djupsiffror och djupkurvor</label><input type="checkbox" id="lM" ${S.showMarks ? 'checked' : ''}></div>
     <div class="sw"><label for="lP" style="margin:0;color:var(--ink)">Originalkartan (foto)</label><input type="checkbox" id="lP" ${S.showPhoto ? 'checked' : ''}></div>
     <label for="lO">Genomskinlighet originalkarta</label><input type="range" id="lO" min="0.2" max="1" step="0.05" value="${S.photoOpacity}">
     <p class="muted">Djupen är avritade från ett foto av kartan och är ungefärliga, särskilt mellan siffrorna. Kartan täcker bara västra delen av sjön, från Skäftänget till djuphålan vid Byggdegård. Positionen kan avvika 10–30 m.</p>
     <p class="muted">Kartunderlag: Djupkarta Lofssjön, Myrica AB / Sportfiskekartor.se 2018, © Lofsdalen-Gläte FVOF. Endast för privat bruk. Bakgrund © OpenStreetMap.</p>
     <div class="btns"><button class="ghost" id="lLock" type="button">Glöm kartan</button><button class="primary" id="lClose" type="button">Klar</button></div>`);
   $('lD').addEventListener('change', e => { S.showDepth = e.target.checked; S.showDepth ? S.layers.depth.addTo(S.map) : S.layers.depth.remove(); renderLegend(); kvSet('prefs', prefs()); });
+  $('lM').addEventListener('change', e => { S.showMarks = e.target.checked; renderMarks(); kvSet('prefs', prefs()); });
   $('lP').addEventListener('change', e => { S.showPhoto = e.target.checked; S.showPhoto ? S.layers.photo.addTo(S.map) : S.layers.photo.remove(); kvSet('prefs', prefs()); });
   $('lO').addEventListener('input', e => { S.photoOpacity = +e.target.value; S.layers.photo.setOpacity(S.photoOpacity); kvSet('prefs', prefs()); });
   $('lClose').addEventListener('click', closeSheet);
   $('lLock').addEventListener('click', async () => { if (await confirmSheet('Ta bort den upplåsta kartan från telefonen? Dina fångster och platser ligger kvar.', 'Glöm kartan')) { await kvSet('mapdata', null); location.reload(); } });
 }
-const prefs = () => ({showDepth: S.showDepth, showPhoto: S.showPhoto, photoOpacity: S.photoOpacity});
+const prefs = () => ({showMarks: S.showMarks, showDepth: S.showDepth, showPhoto: S.showPhoto, photoOpacity: S.photoOpacity});
 
 /* ---------- Map ---------- */
 let L_;
@@ -355,10 +391,11 @@ async function init() {
   L_ = window.L;
   try { navigator.storage?.persist?.(); } catch (e) {}
   let data = await kvGet('mapdata').catch(() => null);
-  if (!data) data = await askUnlock();
-  loadDepth(data);
+  if (!data || (data.version || 1) < 2) data = await askUnlock();
+  loadDepth(data); S.labels = (data.labels || []).filter(l => l.length === 3 && Math.abs(l[0]) <= 90);
   Object.assign(S, (await kvGet('prefs')) || {});
 
+  S.canvas = L_.canvas({padding: .3});
   S.map = L_.map('map', {zoomControl: false, zoomSnap: 0.25, attributionControl: true, maxZoom: 19, minZoom: 11});
   L_.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, maxNativeZoom: 19, attribution: '© OpenStreetMap'}).addTo(S.map);
   fetch('lake.json').then(r => r.json()).then(rings => { S.layers.lake = L_.polygon(rings, {color: '#0d2b3e', weight: 1, fill: false, interactive: false}).addTo(S.map); }).catch(() => {});
