@@ -1,0 +1,25 @@
+name: Hämta vattenstånd
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/update_level.py
+      - name: Spara om ändrad
+        run: |
+          if [ -n "$(git status --porcelain vattenstand.json)" ]; then
+            git config user.name "vattenstand-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add vattenstand.json
+            git commit -m "Vattenstånd $(date -u +%F)"
+            git push
+            curl -s -X POST -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/pages/builds" || true
+          fi
