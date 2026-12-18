@@ -84,7 +84,7 @@ function depthAtDG(lat, lng) {
   return s / ws / 10;
 }
 const actual = dg => dg == null ? null : dg - (S.level ?? 0);
-const BANDS = [[0,2,'#cfeefc'],[2,4,'#a6dcf5'],[4,6,'#7cc5ec'],[6,8,'#55aade'],[8,10,'#3a8fcd'],[10,15,'#2a73b8'],[15,20,'#225a9e'],[20,30,'#1c4382'],[30,99,'#152f63']];
+const BANDS = [[0,1,'#f4fbff'],[1,2,'#d9f0fb'],[2,3,'#bde4f7'],[3,4,'#a1d7f2'],[4,5,'#87cbee'],[5,6,'#6ebde8'],[6,8,'#55aade'],[8,10,'#3a8fcd'],[10,15,'#2a73b8'],[15,20,'#225a9e'],[20,30,'#1c4382'],[30,99,'#152f63']];
 const DRY = '#d8bf86';
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i, i + 2), 16));
 function renderDepth() {
@@ -96,7 +96,7 @@ function renderDepth() {
     const v = S.depth[i]; if (v < 0) continue;
     const d = v / 10 - L, o = i * 4;
     let col = dry, a = 235;
-    if (d > 0) { col = bands.find(b => d < b[1])?.[2] || bands[bands.length - 1][2]; a = 200; }
+    if (d > 0) { col = bands.find(b => d < b[1])?.[2] || bands[bands.length - 1][2]; a = 225; }
     px[o] = col[0]; px[o+1] = col[1]; px[o+2] = col[2]; px[o+3] = a;
   }
   ctx.putImageData(img, 0, 0);
