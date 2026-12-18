@@ -152,6 +152,8 @@ function renderMarks() {
 /* ---------- Water level ---------- */
 async function loadLevels() {
   S.levels = (await kvGet('levels')) || {};
+  S.levelSrc = (await kvGet('levelSrc')) || {};
+  S.auto = (await kvGet('auto')) || null;
   const t = today();
   if (S.levels[t] != null) { S.level = S.levels[t]; S.levelDay = t; }
   else {
@@ -160,16 +162,33 @@ async function loadLevels() {
   }
   showLevel();
 }
+const shortDate = d => new Date(d + 'T12:00').toLocaleDateString('sv-SE', {day: 'numeric', month: 'short'});
 function showLevel() {
-  const isToday = S.levelDay === today();
-  $('levelTxt').textContent = (S.level > 0 ? '−' : '') + fmt(S.level) + ' m' + (isToday ? '' : ' ?');
+  const isToday = S.levelDay === today(), src = S.levelSrc?.[S.levelDay];
+  $('levelTxt').textContent = (S.level > 0 ? '−' : '') + fmt(S.level, Math.round(S.level * 100) % 10 ? 2 : 1) + ' m' + (isToday ? '' : ' ?');
   $('levelChip').classList.toggle('warn', !isToday);
-  $('levelChip').querySelector('.lbl').textContent = isToday ? 'Vattenstånd under DG' : 'Ange dagens vattenstånd';
+  $('levelChip').querySelector('.lbl').textContent = !isToday ? 'Ange dagens vattenstånd'
+    : src === 'auto' ? 'Under DG · VattenData ' + (S.auto ? shortDate(S.auto.date) : '')
+    : src === 'measure' ? 'Under DG · uppmätt' : 'Under DG · eget värde';
 }
-async function setLevel(v) {
+async function setLevel(v, src = 'manual') {
   S.level = Math.max(0, Math.min(10, v)); S.levelDay = today();
-  S.levels[today()] = S.level; await kvSet('levels', S.levels);
+  S.levels[today()] = S.level; S.levelSrc[today()] = src;
+  await kvSet('levels', S.levels); await kvSet('levelSrc', S.levelSrc);
   showLevel(); renderDepth(); updateHere();
+}
+// Hämtar senaste nivå (m ö.h.) som GitHub-jobbet sparar från VattenData.
+async function loadAuto() {
+  try {
+    const j = await (await fetch('vattenstand.json', {cache: 'no-cache'})).json();
+    const date = Object.keys(j.data).sort().pop(), moh = j.data[date];
+    S.auto = {date, moh, dg: j.dg, level: Math.max(0, Math.round((j.dg - moh) * 100) / 100)};
+    await kvSet('auto', S.auto);
+  } catch (e) { /* offline: använd senast sparade */ }
+  const t = today(), src = S.levelSrc[t];
+  if (S.auto && src !== 'manual' && src !== 'measure' && (S.levels[t] !== S.auto.level || src !== 'auto')) {
+    await setLevel(S.auto.level, 'auto');
+  }
 }
 function levelSheet() {
   const v = S.level ?? 0;
@@ -180,7 +199,10 @@ function levelSheet() {
     <div class="row"><div><label for="lvNum">Meter under DG</label><input id="lvNum" type="number" inputmode="decimal" min="0" max="10" step="0.05" value="${v}"></div></div>
     <p class="muted">Exempel: står vattnet 2,5 m under DG blir en plats med 6 m på kartan ca 3,5 m djup idag. Grunda partier som hamnar över vattnet visas som torrlagda.</p>
     <div class="btns"><button class="ghost" id="lvCancel" type="button">Avbryt</button><button class="primary" id="lvSave" type="button">Spara för idag</button></div>
-    <div class="btns"><button class="ghost" id="lvMeasure" type="button">Räkna fram från uppmätt djup där jag är</button></div>`);
+    <div class="btns"><button class="ghost" id="lvMeasure" type="button">Räkna fram från uppmätt djup där jag är</button></div>
+    ${S.auto ? `<p class="muted">VattenData ${esc(shortDate(S.auto.date))}: ${fmt(S.auto.moh, 2)} m ö.h. = ${fmt(S.auto.level, 2)} m under DG (${fmt(S.auto.dg, 2)}). Hämtas automatiskt flera gånger per dag.</p>
+    <div class="btns"><button class="ghost" id="lvAuto" type="button">Använd VattenData automatiskt</button></div>` : ''}`);
+  $('lvAuto')?.addEventListener('click', async () => { delete S.levelSrc[today()]; await kvSet('levelSrc', S.levelSrc); await setLevel(S.auto.level, 'auto'); closeSheet(); toast('Vattenstånd från VattenData'); });
   $('lvMeasure').addEventListener('click', () => measureSheet());
   const sync = x => { $('lvBig').textContent = +x > 0 ? '−' + fmt(+x) + ' m' : 'Full sjö (0 m)'; };
   $('lvRange').addEventListener('input', e => { $('lvNum').value = e.target.value; sync(e.target.value); });
@@ -361,7 +383,7 @@ function measureSheet(at) {
     await putItem(it); await reloadItems();
     const all = S.items.filter(i => i.type === 'measure' && dayOf(i.time) === today() && i.impliedLevel != null);
     const avg = all.reduce((a, i) => a + i.impliedLevel, 0) / all.length;
-    await setLevel(Math.round(avg * 10) / 10); closeSheet();
+    await setLevel(Math.round(avg * 10) / 10, 'measure'); closeSheet();
     toast(all.length > 1 ? `Vattenstånd −${fmt(S.level)} m (medel av ${all.length} mätningar)` : `Vattenstånd satt till −${fmt(S.level)} m`);
   });
   setTimeout(() => $('mD')?.focus(), 200);
@@ -496,6 +518,9 @@ async function init() {
     else if (S.follow) toast('Väntar på GPS…');
   });
   $('scrim').addEventListener('click', closeSheet);
+  await loadAuto();
+  addEventListener('online', loadAuto);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAuto(); });
   if (S.levelDay !== today()) setTimeout(levelSheet, 600);
 }
 
