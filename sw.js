@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when app files change.
-const VERSION = 'lofs-v6';
+const VERSION = 'lofs-v7';
 const CORE = ['./', 'index.html', 'style.css', 'app.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'lake.json', 'karta.bin', 'manifest.webmanifest', 'icon-192.png', 'icon-180.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
@@ -8,7 +8,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
-  if (u.hostname === 'tile.openstreetmap.org') {
+  if (u.hostname === 'tile.openstreetmap.org' || u.hostname === 'server.arcgisonline.com') {
     // Map tiles: use cache when offline, keep tiles you have viewed.
     e.respondWith(caches.open('tiles').then(async c => {
       const hit = await c.match(e.request);

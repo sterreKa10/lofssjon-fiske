@@ -418,6 +418,7 @@ async function importData(e) {
 /* ---------- Layers sheet ---------- */
 function layersSheet() {
   openSheet(`<h2>Kartlager</h2>
+    <div class="seg"><button type="button" data-base="osm" class="${S.base !== 'sat' ? 'on' : ''}">Karta</button><button type="button" data-base="sat" class="${S.base === 'sat' ? 'on' : ''}">Satellit</button></div>
     <div class="sw"><label for="lD" style="margin:0;color:var(--ink)">Djupfärger efter dagens vattenstånd</label><input type="checkbox" id="lD" ${S.showDepth ? 'checked' : ''}></div>
     <div class="sw"><label for="lL" style="margin:0;color:var(--ink)">Djuplinjer och grynnor från originalkartan</label><input type="checkbox" id="lL" ${S.showLines ? 'checked' : ''}></div>
     <div class="sw"><label for="lM" style="margin:0;color:var(--ink)">Djupsiffror efter dagens vattenstånd</label><input type="checkbox" id="lM" ${S.showMarks ? 'checked' : ''}></div>
@@ -425,7 +426,7 @@ function layersSheet() {
     <div class="sw"><label for="lP" style="margin:0;color:var(--ink)">Originalkartan (foto)</label><input type="checkbox" id="lP" ${S.showPhoto ? 'checked' : ''}></div>
     <label for="lO">Genomskinlighet originalkarta</label><input type="range" id="lO" min="0.2" max="1" step="0.05" value="${S.photoOpacity}">
     <p class="muted">Djupzonerna är spårade ur ett foto av kartan och djupen mellan kurvorna är beräknade. Se dem som ungefärliga. Kartan täcker bara västra delen av sjön, från Skäftänget till djuphålan vid Byggdegård. Positionen kan avvika 10–30 m.</p>
-    <p class="muted">Kartunderlag: Djupkarta Lofssjön, Myrica AB / Sportfiskekartor.se 2018, © Lofsdalen-Gläte FVOF. Endast för privat bruk. Bakgrund © OpenStreetMap.</p>
+    <p class="muted">Kartunderlag: Djupkarta Lofssjön, Myrica AB / Sportfiskekartor.se 2018, © Lofsdalen-Gläte FVOF. Endast för privat bruk. Bakgrund © OpenStreetMap, satellit © Esri.</p>
     <div class="btns"><button class="ghost" id="lLock" type="button">Glöm kartan</button><button class="primary" id="lClose" type="button">Klar</button></div>`);
   $('lD').addEventListener('change', e => { S.showDepth = e.target.checked; S.showDepth ? S.layers.depth.addTo(S.map) : S.layers.depth.remove(); renderLegend(); kvSet('prefs', prefs()); });
   $('lM').addEventListener('change', e => { S.showMarks = e.target.checked; renderMarks(); kvSet('prefs', prefs()); });
@@ -434,9 +435,16 @@ function layersSheet() {
   $('lP').addEventListener('change', e => { S.showPhoto = e.target.checked; S.showPhoto ? S.layers.photo.addTo(S.map) : S.layers.photo.remove(); kvSet('prefs', prefs()); });
   $('lO').addEventListener('input', e => { S.photoOpacity = +e.target.value; S.layers.photo.setOpacity(S.photoOpacity); kvSet('prefs', prefs()); });
   $('lClose').addEventListener('click', closeSheet);
+  $('sheetBody').querySelectorAll('[data-base]').forEach(b => b.addEventListener('click', () => setBase(b.dataset.base)));
   $('lLock').addEventListener('click', async () => { if (await confirmSheet('Ta bort den upplåsta kartan från telefonen? Dina fångster och platser ligger kvar.', 'Glöm kartan')) { await kvSet('mapdata', null); location.reload(); } });
 }
-const prefs = () => ({showLines: S.showLines, showIso: S.showIso, showMarks: S.showMarks, showDepth: S.showDepth, showPhoto: S.showPhoto, photoOpacity: S.photoOpacity});
+function setBase(v) {
+  S.base = v; S.layers.osm.remove(); S.layers.sat.remove();
+  (v === 'sat' ? S.layers.sat : S.layers.osm).addTo(S.map).bringToBack();
+  $('sheetBody').querySelectorAll('[data-base]').forEach(x => x.classList.toggle('on', x.dataset.base === v));
+  kvSet('prefs', prefs());
+}
+const prefs = () => ({base: S.base, showLines: S.showLines, showIso: S.showIso, showMarks: S.showMarks, showDepth: S.showDepth, showPhoto: S.showPhoto, photoOpacity: S.photoOpacity});
 
 /* ---------- Map ---------- */
 let L_;
@@ -450,7 +458,9 @@ async function init() {
 
   S.canvas = L_.canvas({padding: .3});
   S.map = L_.map('map', {zoomControl: false, zoomSnap: 0.25, attributionControl: true, maxZoom: 19, minZoom: 11});
-  L_.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, maxNativeZoom: 19, attribution: '© OpenStreetMap'}).addTo(S.map);
+  S.layers.osm = L_.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, maxNativeZoom: 19, attribution: '© OpenStreetMap'});
+  S.layers.sat = L_.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, maxNativeZoom: 18, attribution: 'Satellit © Esri, Maxar, Earthstar Geographics'});
+  (S.base === 'sat' ? S.layers.sat : S.layers.osm).addTo(S.map);
   fetch('lake.json').then(r => r.json()).then(rings => { S.layers.lake = L_.polygon(rings, {color: '#0d2b3e', weight: 1, fill: false, interactive: false}).addTo(S.map); }).catch(() => {});
   S.layers.photo = L_.imageOverlay('data:image/webp;base64,' + data.photoB64, data.photo.bounds, {opacity: S.photoOpacity, interactive: false});
   if (S.showPhoto) S.layers.photo.addTo(S.map);
