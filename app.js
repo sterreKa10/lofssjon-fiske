@@ -373,7 +373,7 @@ function layersSheet() {
     <div class="sw"><label for="lM" style="margin:0;color:var(--ink)">Djupsiffror och djupkurvor</label><input type="checkbox" id="lM" ${S.showMarks ? 'checked' : ''}></div>
     <div class="sw"><label for="lP" style="margin:0;color:var(--ink)">Originalkartan (foto)</label><input type="checkbox" id="lP" ${S.showPhoto ? 'checked' : ''}></div>
     <label for="lO">Genomskinlighet originalkarta</label><input type="range" id="lO" min="0.2" max="1" step="0.05" value="${S.photoOpacity}">
-    <p class="muted">Djupen är avritade från ett foto av kartan och är ungefärliga, särskilt mellan siffrorna. Kartan täcker bara västra delen av sjön, från Skäftänget till djuphålan vid Byggdegård. Positionen kan avvika 10–30 m.</p>
+    <p class="muted">Djupzonerna är spårade ur ett foto av kartan och djupen mellan kurvorna är beräknade. Se dem som ungefärliga. Kartan täcker bara västra delen av sjön, från Skäftänget till djuphålan vid Byggdegård. Positionen kan avvika 10–30 m.</p>
     <p class="muted">Kartunderlag: Djupkarta Lofssjön, Myrica AB / Sportfiskekartor.se 2018, © Lofsdalen-Gläte FVOF. Endast för privat bruk. Bakgrund © OpenStreetMap.</p>
     <div class="btns"><button class="ghost" id="lLock" type="button">Glöm kartan</button><button class="primary" id="lClose" type="button">Klar</button></div>`);
   $('lD').addEventListener('change', e => { S.showDepth = e.target.checked; S.showDepth ? S.layers.depth.addTo(S.map) : S.layers.depth.remove(); renderLegend(); kvSet('prefs', prefs()); });
@@ -391,7 +391,7 @@ async function init() {
   L_ = window.L;
   try { navigator.storage?.persist?.(); } catch (e) {}
   let data = await kvGet('mapdata').catch(() => null);
-  if (!data || (data.version || 1) < 2) data = await askUnlock();
+  if (!data || (data.version || 1) < 3) data = await askUnlock();
   loadDepth(data); S.labels = (data.labels || []).filter(l => l.length === 3 && Math.abs(l[0]) <= 90);
   Object.assign(S, (await kvGet('prefs')) || {});
 
