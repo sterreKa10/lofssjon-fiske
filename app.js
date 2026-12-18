@@ -35,7 +35,7 @@ const delItem = id => tx('items', 'readwrite', s => { s.delete(id); });
 
 /* ---------- State ---------- */
 const S = {map: null, depth: null, meta: null, levels: {}, level: null, levelDay: null, items: [],
-  pos: null, follow: false, showDepth: true, showMarks: true, showPhoto: false, photoOpacity: .6, layers: {}, markers: {}};
+  pos: null, follow: false, showDepth: true, showMarks: true, showLines: true, showIso: false, showPhoto: false, photoOpacity: .6, layers: {}, markers: {}};
 
 /* ---------- Unlock / decrypt ---------- */
 async function decrypt(buf, code) {
@@ -139,10 +139,11 @@ function contours(level) {
 function renderMarks() {
   if (S.layers.iso) S.layers.iso.remove();
   if (S.layers.nums) S.layers.nums.remove();
-  if (!S.showMarks || !S.meta) return;
+  if (!S.meta) return;
+  if (!S.showMarks && !S.showIso) return;
   const L = S.level ?? 0;
-  S.layers.iso = L_.polyline(contours(L), {color: '#24485e', weight: 1, opacity: .55, interactive: false, renderer: S.canvas}).addTo(S.map);
-  S.layers.nums = L_.layerGroup((S.labels || []).map(([lat, lng, d]) => {
+  if (S.showIso) S.layers.iso = L_.polyline(contours(L), {color: '#24485e', weight: 1, opacity: .55, interactive: false, renderer: S.canvas}).addTo(S.map);
+  if (S.showMarks) S.layers.nums = L_.layerGroup((S.labels || []).map(([lat, lng, d]) => {
     const v = d - L, txt = v <= 0 ? 'torrt' : fmt(v, v < 10 ? 1 : 0).replace(',0', '');
     return L_.marker([lat, lng], {interactive: false, icon: L_.divIcon({className: 'num' + (v <= 0 ? ' dry' : ''), html: `<span>${esc(txt)}</span>`, iconSize: null})});
   })).addTo(S.map);
@@ -370,7 +371,9 @@ async function importData(e) {
 function layersSheet() {
   openSheet(`<h2>Kartlager</h2>
     <div class="sw"><label for="lD" style="margin:0;color:var(--ink)">Djupfärger efter dagens vattenstånd</label><input type="checkbox" id="lD" ${S.showDepth ? 'checked' : ''}></div>
-    <div class="sw"><label for="lM" style="margin:0;color:var(--ink)">Djupsiffror och djupkurvor</label><input type="checkbox" id="lM" ${S.showMarks ? 'checked' : ''}></div>
+    <div class="sw"><label for="lL" style="margin:0;color:var(--ink)">Djuplinjer och grynnor från originalkartan</label><input type="checkbox" id="lL" ${S.showLines ? 'checked' : ''}></div>
+    <div class="sw"><label for="lM" style="margin:0;color:var(--ink)">Djupsiffror efter dagens vattenstånd</label><input type="checkbox" id="lM" ${S.showMarks ? 'checked' : ''}></div>
+    <div class="sw"><label for="lI" style="margin:0;color:var(--ink)">Beräknade kurvor för dagens vattenstånd</label><input type="checkbox" id="lI" ${S.showIso ? 'checked' : ''}></div>
     <div class="sw"><label for="lP" style="margin:0;color:var(--ink)">Originalkartan (foto)</label><input type="checkbox" id="lP" ${S.showPhoto ? 'checked' : ''}></div>
     <label for="lO">Genomskinlighet originalkarta</label><input type="range" id="lO" min="0.2" max="1" step="0.05" value="${S.photoOpacity}">
     <p class="muted">Djupzonerna är spårade ur ett foto av kartan och djupen mellan kurvorna är beräknade. Se dem som ungefärliga. Kartan täcker bara västra delen av sjön, från Skäftänget till djuphålan vid Byggdegård. Positionen kan avvika 10–30 m.</p>
@@ -378,12 +381,14 @@ function layersSheet() {
     <div class="btns"><button class="ghost" id="lLock" type="button">Glöm kartan</button><button class="primary" id="lClose" type="button">Klar</button></div>`);
   $('lD').addEventListener('change', e => { S.showDepth = e.target.checked; S.showDepth ? S.layers.depth.addTo(S.map) : S.layers.depth.remove(); renderLegend(); kvSet('prefs', prefs()); });
   $('lM').addEventListener('change', e => { S.showMarks = e.target.checked; renderMarks(); kvSet('prefs', prefs()); });
+  $('lI').addEventListener('change', e => { S.showIso = e.target.checked; renderMarks(); kvSet('prefs', prefs()); });
+  $('lL').addEventListener('change', e => { S.showLines = e.target.checked; if (S.layers.lines) S.showLines ? S.layers.lines.addTo(S.map) : S.layers.lines.remove(); kvSet('prefs', prefs()); });
   $('lP').addEventListener('change', e => { S.showPhoto = e.target.checked; S.showPhoto ? S.layers.photo.addTo(S.map) : S.layers.photo.remove(); kvSet('prefs', prefs()); });
   $('lO').addEventListener('input', e => { S.photoOpacity = +e.target.value; S.layers.photo.setOpacity(S.photoOpacity); kvSet('prefs', prefs()); });
   $('lClose').addEventListener('click', closeSheet);
   $('lLock').addEventListener('click', async () => { if (await confirmSheet('Ta bort den upplåsta kartan från telefonen? Dina fångster och platser ligger kvar.', 'Glöm kartan')) { await kvSet('mapdata', null); location.reload(); } });
 }
-const prefs = () => ({showMarks: S.showMarks, showDepth: S.showDepth, showPhoto: S.showPhoto, photoOpacity: S.photoOpacity});
+const prefs = () => ({showLines: S.showLines, showIso: S.showIso, showMarks: S.showMarks, showDepth: S.showDepth, showPhoto: S.showPhoto, photoOpacity: S.photoOpacity});
 
 /* ---------- Map ---------- */
 let L_;
@@ -391,7 +396,7 @@ async function init() {
   L_ = window.L;
   try { navigator.storage?.persist?.(); } catch (e) {}
   let data = await kvGet('mapdata').catch(() => null);
-  if (!data || (data.version || 1) < 3) data = await askUnlock();
+  if (!data || (data.version || 1) < 4) data = await askUnlock();
   loadDepth(data); S.labels = (data.labels || []).filter(l => l.length === 3 && Math.abs(l[0]) <= 90);
   Object.assign(S, (await kvGet('prefs')) || {});
 
@@ -401,6 +406,8 @@ async function init() {
   fetch('lake.json').then(r => r.json()).then(rings => { S.layers.lake = L_.polygon(rings, {color: '#0d2b3e', weight: 1, fill: false, interactive: false}).addTo(S.map); }).catch(() => {});
   S.layers.photo = L_.imageOverlay('data:image/webp;base64,' + data.photoB64, data.photo.bounds, {opacity: S.photoOpacity, interactive: false});
   if (S.showPhoto) S.layers.photo.addTo(S.map);
+  S.map.createPane('linesPane').style.zIndex = 450;
+  if (data.linesB64) { S.layers.lines = L_.imageOverlay('data:image/webp;base64,' + data.linesB64, data.lines.bounds, {opacity: .9, interactive: false, pane: 'linesPane'}); if (S.showLines) S.layers.lines.addTo(S.map); }
   S.map.fitBounds(S.meta.bounds, {padding: [0, 0]}); S.map.setZoom(S.map.getZoom() + 0.75, {animate: false});
 
   await loadLevels();
